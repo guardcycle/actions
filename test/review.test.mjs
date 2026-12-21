@@ -150,3 +150,22 @@ test('a single blocked script cannot conceal missing evidence on that same compo
   assert.equal(result.findings[0].rule,'install-code-review');
   assert.equal(result.findings[0].evidence_rule,'missing-evidence');
 });
+
+test('network evidence is opt-in and a trusted catalog entry always wins', async () => {
+  const {reviewWithRegistries} = await import('../src/review.mjs');
+  const resolved = 'https://registry.npmjs.org/lib/-/lib-2.0.0.tgz';
+  const after = lock({'node_modules/lib': {...pkg,resolved}});
+  const calls = [];
+  const fetchImpl = (...args) => { calls.push(args); throw Error('unexpected network'); };
+  const opts = {...input, after, fetchImpl, catalog: {}};
+  for (const publicPackages of [undefined, {}, {composer:['vendor/lib']}, {npm:[]}, {npm:['other']}]) {
+    const report = await reviewWithRegistries({...opts,publicPackages});
+    assert.equal(report.findings[0].rule,'missing-evidence');
+    assert.equal(report.decision,'incomplete');
+  }
+  for (const [row, decision] of [[null,'incomplete'], [{...catalog['npm:lib@2.0.0'],url:resolved},'block']]) {
+    const report = await reviewWithRegistries({...opts,publicPackages:{npm:['lib']}, catalog:{'npm:lib@2.0.0':row}});
+    assert.equal(report.decision,decision);
+  }
+  assert.deepEqual(calls,[]);
+});

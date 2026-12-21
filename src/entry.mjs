@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
-import {review, incomplete} from './review.mjs';
+import {reviewWithRegistries, incomplete} from './review.mjs';
 import {finish, hoursInput} from './io.mjs';
 
 function git(...args) {
@@ -19,16 +19,19 @@ function snapshot(sha, path) {
   return JSON.parse(git('cat-file', 'blob', match[1]));
 }
 
-function run() {
+async function run() {
   if (process.env.GITHUB_EVENT_NAME !== 'pull_request') return incomplete('expected-pull-request');
   const {pull_request: pr} = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const {INPUT_LOCKFILE: path, INPUT_CATALOG: catalog} = process.env;
   const base = pr.base.sha, head = pr.head.sha;
-  const result = review({before: snapshot(base, path), after: snapshot(head, path),
+  const lookup = process.env['INPUT_PUBLIC-LOOKUP'] ?? 'false';
+  if (!['true','false'].includes(lookup)) return incomplete('invalid-public-policy');
+  const result = await reviewWithRegistries({before: snapshot(base, path), after: snapshot(head, path),
+    publicPackages: lookup === 'true' ? snapshot(base, '.guardcycle/public-packages.json') : undefined,
     catalog: snapshot(base, catalog), hours: hoursInput()});
   return {...result, subject: {base, head, path}};
 }
 
 let report;
-try { report = run(); } catch { report = incomplete('unreadable-git-input'); }
+try { report = await run(); } catch { report = incomplete('unreadable-git-input'); }
 finish(report);

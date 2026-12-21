@@ -1,6 +1,6 @@
 # Guardcycle Actions
 
-Two offline proofs of concept for GitHub Actions. Review npm and Composer lock changes, or check the age of one trusted release. Node.js 24 and Git are enough for the local suite. Nothing installs, executes or contacts the packages under review.
+Review npm and Composer lock changes, or check the age of one trusted release. Both actions work offline by default. Dependency review can also fetch publication dates for explicitly approved public names. Node.js 24 and Git are enough for the local suite. No package is installed or executed.
 
 ## Try it locally
 
@@ -46,11 +46,46 @@ jobs:
 
 For PHP, set `lockfile` to `composer.lock`. Run once per lock path. Both revisions must contain a supported file. The action uses the pull request event’s base and head commit IDs and reads regular Git blobs directly. It ignores local file contents and proposed changes to the catalog. Missing history, symlinks, unsupported events and unreadable inputs fail closed.
 
-Protect workflow changes separately. Someone able to edit the required workflow can otherwise change its inputs or skip the check. Do not execute pull request code in a privileged context. No secrets, registry access or write permissions are required.
+Protect workflow changes separately. Someone able to edit the required workflow can otherwise change its inputs, send data independently or skip the check. Do not execute pull request code in a privileged context. No secrets or write permissions are required.
+
+## Automatic dates for public packages
+
+1. Review which **exact names** may be disclosed publicly. Commit `.guardcycle/public-packages.json` on the protected base branch. Omit private names entirely. Do not generate the list from a candidate lock. An empty object authorizes nothing.
+2. Keep `.guardcycle/releases.json` in the base as well. Use `{}` when all evidence will come from registries. A local entry always wins, even if invalid.
+3. Add `public-lookup: 'true'` to the action's `with` block. The check covers changed entries on each PR, including Dependabot PRs. Re-run the check after the cooldown expires or after a transient failure.
+
+Example policy for two public packages
+
+```json
+{
+  "npm": ["is-number"],
+  "composer": ["psr/log"]
+}
+```
+
+In the CLI, supply a **trusted** policy and catalog from outside the proposed changes. An untrusted policy could disclose names.
+
+```sh
+node src/cli.mjs base.json candidate.json releases.json --public-policy public-packages.json
+```
+
+| Source | Request and evidence |
+| --- | --- |
+| [npm](https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md) | One full metadata GET at `registry.npmjs.org/<name>`. Scoped names use `@scope%2Fname`. Match `time[version]` and the exact version's tarball URL and SHA-512 integrity. Only standard public npm tarball paths qualify. |
+| [Packagist](https://packagist.org/apidoc) | One GET at `repo.packagist.org/p2/<vendor>/<package>.json`. Expand Composer 2.0 deltas. Match the exact tag including any `v` prefix, distribution, source and registry `published-time`. The author-controlled `time` is ignored. |
+| Private or unlisted | Zero requests for these names. Use the local catalog from a trusted private source. Without evidence the check is incomplete. |
+
+### Privacy and limits
+
+- Approval is per name, across versions. A new name needs a separate reviewed base change. Only lowercase exact names are supported. Wildcards and unknown policy keys invalidate the whole policy before any request. Use the local catalog for mirrored or ambiguous names, including a private fork sharing a public name.
+- The action requests only the approved name from its fixed registry. It never follows redirects or URLs in lockfiles and ignores registry configuration files. Requests contain no version, lock, credentials or project identifier. The registry still sees the approved name, request time and runner IP. The CLI report and job summary contain component names and should stay in a trusted environment.
+- An enabled action requires a regular policy file in the PR base. Neither proposed edits nor checkout files can authorize new names. Protect the workflow, catalog and policy with review rules. Treat a registry as a source of metadata, with its own compromise risk.
+- Up to 32 distinct lookups per invocation, four at once, 10 seconds and 8 MiB per response. Multiple versions of the same name share a request. No persistent cache or retry against another host. Failures produce incomplete coverage (`registry-limit`, `registry-unavailable`, `registry-release-unavailable` or missing evidence). A missing or invalid date cannot pass. An artifact mismatch blocks.
+- `node --test` uses simulated transport. The separate public CI probe `node scripts/check-public.mjs` contacts only npm for `is-number` and Packagist for `psr/log`. It checks known dates and artifact identity without reading any consumer lock.
 
 ## Trusted release catalog
 
-Use the registry’s verified publication instant in UTC. The action accepts ISO timestamps with seconds, optionally three fractional digits, and a trailing `Z`. Do not copy a release time from a PR, a package author’s date or the lock itself. In this prototype a maintainer curates the catalog separately. It must come from a trusted source independent of the candidate. A missing entry requires review.
+Use the registry’s verified publication instant in UTC. The catalog accepts ISO timestamps with seconds, optionally three fractional digits, and a trailing `Z`. Do not copy a release time from a PR, a package author’s date or the lock itself. Curate the catalog independently of the candidate. Do not put private entries in a public repository.
 
 ```json
 {

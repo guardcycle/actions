@@ -1,5 +1,5 @@
 import {readFileSync, statSync} from 'node:fs';
-import {review, incomplete, exitCode} from './review.mjs';
+import {reviewWithRegistries, incomplete, exitCode} from './review.mjs';
 
 function read(path) {
   const stat = statSync(path);
@@ -10,8 +10,10 @@ function read(path) {
 const args = process.argv.slice(2);
 let result;
 try {
-  if (args.length !== 3) throw new Error('Expected base, candidate, catalog');
-  result = review({before: read(args[0]), after: read(args[1]), catalog: read(args[2])});
+  const lookup = args.length === 5 && args[3] === '--public-policy';
+  if (args.length !== 3 && !lookup) throw new Error('Expected base, candidate, catalog');
+  result = await reviewWithRegistries({before: read(args[0]), after: read(args[1]), catalog: read(args[2]),
+    publicPackages: lookup ? read(args[4]) : undefined});
 } catch {
   result = incomplete('unreadable-input');
 }

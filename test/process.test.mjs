@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, writeFileSync, readFileSync, rmSync, symlinkSync, unlinkSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, symlinkSync, unlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -93,4 +93,60 @@ test('standalone action uses caller evidence and writes only controlled outputs'
   const outputs = readFileSync(out,'utf8');
   assert.match(outputs,/eligible-at=2020-01-04T00:00:00.000Z/);
   assert.doesNotMatch(outputs,/other=secret/);
+});
+
+test('only a base policy can opt names in, even on a Dependabot PR', t => {
+  const cwd = temp(t);
+  const git = (...args) => execFileSync('git',args,{cwd,encoding:'utf8'}).trim();
+  const write = (p,value) => writeFileSync(join(cwd,p),JSON.stringify(value));
+  git('init','--quiet');
+  const commit = () => {
+    git('add','--all');
+    git('-c','user.name=Tests','-c','user.email=test@example.invalid','commit','-qm','fixture');
+    return git('rev-parse','HEAD');
+  };
+  const path = '.guardcycle/public-packages.json';
+  mkdirSync(join(cwd,'.guardcycle'));
+  const resolved = 'https://registry.npmjs.org/demo/-/demo-1.0.0.tgz';
+  const candidate = {lockfileVersion:3,packages:{'':{},
+    'node_modules/demo':{version:'1.0.0',resolved,integrity},
+    'node_modules/private':{version:'1.0.0',resolved:'https://registry.npmjs.org/private/-/p.tgz',integrity}}};
+  write('package-lock.json',before);
+  write('cat.json',{});
+  write(path,{npm:['demo']});
+  const base = commit();
+  write('package-lock.json',candidate);
+  write(path,{npm:['private']});
+  const head = commit();
+  write('event',{pull_request:{base:{sha:base},head:{sha:head},user:{login:'dependabot[bot]'}}});
+  const mock = {name:'demo',versions:{'1.0.0':{name:'demo',version:'1.0.0',dist:{tarball:resolved,integrity}}},
+    time:{'1.0.0':'2020-01-01T00:00:00Z'}};
+  writeFileSync(join(cwd,'mock.mjs'),`
+    import {appendFileSync} from 'node:fs';
+    globalThis.fetch = async url => {
+      appendFileSync('calls',String(url)+'\\n');
+      return Response.json(${JSON.stringify(mock)});
+    };
+  `);
+  const env = {GITHUB_EVENT_NAME:'pull_request', GITHUB_EVENT_PATH:join(cwd,'event'),
+    INPUT_CATALOG:'cat.json', INPUT_LOCKFILE:'package-lock.json',NODE_OPTIONS:'--import=./mock.mjs'};
+  const calls = () => readFileSync(join(cwd,'calls'),'utf8');
+  writeFileSync(join(cwd,'calls'),'');
+  for (const value of ['false','yes']) {
+    assert.equal(invoke(cwd,entry,[],{...env,'INPUT_PUBLIC-LOOKUP':value}).status,2);
+    assert.equal(calls(),'');
+  }
+  const summary = join(cwd,'summary');
+  const run = invoke(cwd,entry,[],{...env,'INPUT_PUBLIC-LOOKUP':'true',GITHUB_STEP_SUMMARY:summary});
+  assert.equal(run.status,2);
+  assert.match(readFileSync(summary,'utf8'),/npm:demo@1.0.0. pass/);
+  assert.equal(calls(),'https://registry.npmjs.org/demo\n');
+  write('before',before);
+  write('policy',{npm:['demo']});
+  delete candidate.packages['node_modules/private'];
+  write('after',candidate);
+  const result = invoke(cwd,cli,['before','after','cat.json','--public-policy','policy'],env);
+  assert.equal(result.status,0);
+  assert.equal(JSON.parse(result.stdout).findings[0].evidence_source,'npm');
+  assert.equal(calls(),'https://registry.npmjs.org/demo\n'.repeat(2));
 });

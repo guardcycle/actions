@@ -21,7 +21,8 @@ export function finish(report) {
     const name = item.component ? '`' + item.component.replace(/[^\w@./:+-]/g, '_') + '` ' : '';
     const when = item.eligible_at ? ' · eligible at ' + item.eligible_at : '';
     const evidence = item.evidence_rule ? ' · ' + item.evidence_rule : '';
-    lines.push('- ' + name + item.decision + ' · ' + item.rule + evidence + when);
+    const source = item.evidence_source ? ' · ' + item.evidence_source : '';
+    lines.push('- ' + name + item.decision + ' · ' + item.rule + evidence + source + when);
   }
   if (items.length > 30) lines.push('- ' + (items.length - 30) + ' more entries. Use the CLI for the full report.');
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');

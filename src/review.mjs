@@ -1,4 +1,5 @@
 import {parseLock, record} from './locks.mjs';
+import {publicEndpoints, resolvePublic} from './registries.mjs';
 
 export const exitCode = { pass: 0, block: 1, incomplete: 2 };
 
@@ -46,8 +47,7 @@ function supportedArtifact(pkg, ecosystem) {
     (pkg.shasum === '' || /^[a-f0-9]{40}$/.test(pkg.shasum));
 }
 
-function checkEvidence(pkg, catalog, ecosystem, now, hours) {
-  const evidence = Object.hasOwn(catalog, pkg.component) ? catalog[pkg.component] : null;
+function checkEvidence(pkg, evidence, ecosystem, now, hours) {
   if (!record(evidence) || !evidence.url || !evidence.integrity ||
       (pkg.source && !record(evidence.source)) || (pkg.shasum && !evidence.shasum)) {
     return {decision: 'incomplete', rule: 'missing-evidence'};
@@ -57,15 +57,17 @@ function checkEvidence(pkg, catalog, ecosystem, now, hours) {
   return {origin: new URL(pkg.url).hostname, ...cooldown(evidence.publishedAt, now, hours)};
 }
 
-function evaluate(pkg, prior, catalog, ecosystem, now, hours) {
-  const evidence = checkEvidence(pkg, catalog, ecosystem, now, hours);
+function evaluate(pkg, prior, row, {ecosystem, now, hours}) {
+  const evidence = row?.rule ? {decision:'incomplete', rule:row.rule}
+    : checkEvidence(pkg, row?.evidence, ecosystem, now, hours);
+  if (row) evidence.evidence_source = row.provider;
   const changed = prior === null || (prior && !sameArtifact(pkg, prior));
   if (!pkg.sensitive && !changed) return evidence;
   return {decision: 'block', rule: changed ? 'artifact-changed' : 'install-code-review',
-    evidence_rule: evidence.rule, evidence_decision: evidence.decision};
+    evidence_rule: evidence.rule, evidence_decision: evidence.decision, evidence_source: evidence.evidence_source};
 }
 
-export function review({before, after, catalog, now = Date.now(), hours = 72}) {
+function prepare({before, after, catalog, now = Date.now(), hours = 72}) {
   if (!validPolicy(now, hours)) return incomplete('invalid-policy');
   if (!record(catalog)) return incomplete('invalid-catalog');
   let base, candidate;
@@ -85,19 +87,43 @@ export function review({before, after, catalog, now = Date.now(), hours = 72}) {
     if (prior === undefined) known.set(pkg.component, pkg);
     else if (prior && !sameArtifact(pkg, prior)) known.set(pkg.component, null);
   }
-  const findings = [];
+  const changes = [];
   for (const pkg of candidate.entries) {
     const prev = locations.get(pkg.location);
     if (prev && prev.component === pkg.component && sameArtifact(prev, pkg) &&
         prev.sensitive === pkg.sensitive && prev.scope === pkg.scope) continue;
-    const {component, location, scope, chain} = pkg;
-    findings.push({component, location, scope, chain,
-      ...evaluate(pkg, known.get(component), catalog, ecosystem, now, hours)});
+    changes.push({pkg, prior:known.get(pkg.component)});
   }
+  return {ecosystem, changes, catalog, now, hours};
+}
+
+function decide(context, remote = new Map()) {
+  const {ecosystem, changes, catalog, now} = context;
+  const findings = changes.map(({pkg, prior}) => {
+    const {component, location, scope, chain} = pkg;
+    const row = Object.hasOwn(catalog, component)
+      ? {provider:'catalog', evidence:catalog[component]} : remote.get(component);
+    return {component, location, scope, chain, ...evaluate(pkg, prior, row, context)};
+  });
   const missing = findings.some(f => f.decision === 'incomplete' || f.evidence_decision === 'incomplete');
   const blocked = findings.some(f => f.decision === 'block');
   return {schema_version: '1.0', control: 'dependency-review', ecosystem,
     evaluated_at: new Date(now).toISOString(), checked: findings.length, findings,
     coverage: missing ? 'incomplete' : 'complete',
     decision: blocked ? 'block' : missing ? 'incomplete' : 'pass'};
+}
+
+// Keep the synchronous, offline API available for consumers with their own catalog.
+export function review(input) {
+  const context = prepare(input);
+  return context.changes ? decide(context) : context;
+}
+
+export async function reviewWithRegistries(input) {
+  if (input.publicPackages === undefined) return review(input);
+  const context = prepare(input);
+  if (!context.changes) return context;
+  const endpoints = publicEndpoints(input.publicPackages, context.ecosystem);
+  if (!endpoints) return incomplete('invalid-public-policy');
+  return decide(context, await resolvePublic(context, endpoints, input.fetchImpl));
 }
