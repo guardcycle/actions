@@ -1,0 +1,8 @@
+name: Guardcycle private evidence collector
+description: Refresh a trusted private registry and Git snapshot on a private default branch
+outputs:
+  path:
+    description: Path to the generated snapshot in the temporary runner directory
+runs:
+  using: node24
+  main: index.mjs

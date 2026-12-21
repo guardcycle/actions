@@ -169,3 +169,20 @@ test('network evidence is opt-in and a trusted catalog entry always wins', async
   }
   assert.deepEqual(calls,[]);
 });
+
+test('direct git requires a complete commit and trusted observation, never a commit date', async () => {
+  const sha = 'a'.repeat(40);
+  const gitLock = ref => lock({'node_modules/lib':{
+    version:'1.0.0',resolved:'git+ssh://git@git.example.invalid/team/lib.git#'+ref}});
+  const route = {'npm:lib':{kind:'git',repo:'git.example.invalid/team/lib',commits:[sha]}};
+  const base = {before:lock(),catalog:{},now};
+  assert.equal(review({...base,after:gitLock('main')}).findings[0].rule,'unpinned-git');
+  assert.equal(review({...base,after:gitLock(sha)}).decision,'incomplete');
+  const {collect} = await import('../src/collect.mjs');
+  const privatePackages = await collect(route,{now});
+  const result = review({...base,privatePackages,after:gitLock(sha)});
+  assert.equal(result.decision,'block');
+  assert.equal(result.findings[0].first_observed_at,new Date(now).toISOString());
+  assert.equal(result.findings[0].published_at,undefined);
+  assert.equal(review({...base,privatePackages,after:gitLock(sha),now:now+72*3600000}).decision,'pass');
+});

@@ -18,7 +18,8 @@ export function finish(report) {
   const lines = ['## Guardcycle · ' + decision, ''];
   if (coverage) lines.push(`Checked ${checked} changed entries. Coverage: ${coverage}.`, '');
   for (const item of items.slice(0, 30)) {
-    const name = item.component ? '`' + item.component.replace(/[^\w@./:+-]/g, '_') + '` ' : '';
+    const name = item.evidence_source?.startsWith('private-') ? 'Private dependency '
+      : item.component ? '`' + item.component.replace(/[^\w@./:+-]/g, '_') + '` ' : '';
     const when = item.eligible_at ? ' · eligible at ' + item.eligible_at : '';
     const evidence = item.evidence_rule ? ' · ' + item.evidence_rule : '';
     const source = item.evidence_source ? ' · ' + item.evidence_source : '';

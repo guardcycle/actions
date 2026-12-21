@@ -83,6 +83,12 @@ node src/cli.mjs base.json candidate.json releases.json --public-policy public-p
 - Up to 32 distinct lookups per invocation, four at once, 10 seconds and 8 MiB per response. Multiple versions of the same name share a request. No persistent cache or retry against another host. Failures produce incomplete coverage (`registry-limit`, `registry-unavailable`, `registry-release-unavailable` or missing evidence). A missing or invalid date cannot pass. An artifact mismatch blocks.
 - `node --test` uses simulated transport. The separate public CI probe `node scripts/check-public.mjs` contacts only npm for `is-number` and Packagist for `psr/log`. It checks known dates and artifact identity without reading any consumer lock.
 
+## Private registries and Git
+
+Use the [private evidence collector](collect-evidence/README.md) in a protected private workflow. The PR action reads `.guardcycle/private.json` from its base automatically when present. No registry secrets belong in PR jobs. Explicit private sources take priority over catalog entries. Overlap with a public authorization fails closed.
+
+The collector supports private npm and Composer P2 metadata, GitHub commit observations and reviewed Git inventories. Git requires an exact repository and full commit. Its waiting period starts at first trusted observation. Reports distinguish observation from publication. The CLI accepts `--private-policy` alongside `--public-policy`.
+
 ## Trusted release catalog
 
 Use the registry’s verified publication instant in UTC. The catalog accepts ISO timestamps with seconds, optionally three fractional digits, and a trailing `Z`. Do not copy a release time from a PR, a package author’s date or the lock itself. Curate the catalog independently of the candidate. Do not put private entries in a public repository.

@@ -1,6 +1,6 @@
 import {record} from './locks.mjs';
 
-const names = {
+export const names = {
   npm: /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/,
   composer: /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/,
 };
@@ -26,9 +26,11 @@ export function publicEndpoints(policy, ecosystem) {
   return endpoints;
 }
 
-async function metadata(endpoint, fetchImpl) {
+export async function metadata(endpoint, fetchImpl, authorization) {
+  const headers = {accept:'application/json'};
+  if (authorization) headers.authorization = authorization;
   const response = await fetchImpl(endpoint, {
-    headers: {accept:'application/json'}, redirect:'error', credentials:'omit',
+    headers, redirect:'error', credentials:'omit',
     referrerPolicy:'no-referrer', signal:AbortSignal.timeout(10000),
   });
   if (response.status !== 200 || response.redirected || !response.body ||
@@ -46,18 +48,18 @@ async function metadata(endpoint, fetchImpl) {
   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
 }
 
-function npmRelease(doc, name) {
-  if (doc?.name !== name || !record(doc.versions) || !record(doc.time)) return () => null;
+export function npmRelease(doc, name) {
+  if (doc?.name !== name || !record(doc.versions)) return () => null;
   return version => {
     if (!Object.hasOwn(doc.versions, version)) return null;
     const release = doc.versions[version];
     if (release?.name !== name || release.version !== version || !record(release.dist)) return null;
     return {url:release.dist.tarball, integrity:release.dist.integrity,
-      publishedAt:Object.hasOwn(doc.time, version) ? doc.time[version] : undefined};
+      publishedAt:record(doc.time) && Object.hasOwn(doc.time, version) ? doc.time[version] : undefined};
   };
 }
 
-function packagistRelease(doc, name, wanted) {
+export function packagistRelease(doc, name, wanted) {
   const rows = doc?.packages?.[name];
   const compact = doc?.minified === 'composer/2.0';
   if (!Array.isArray(rows) || (!compact && doc.minified !== undefined)) return () => null;
@@ -95,6 +97,7 @@ export async function resolvePublic({changes, catalog, ecosystem}, endpoints, fe
   const provider = ecosystem === 'npm' ? 'npm' : 'packagist';
   for (const {pkg} of changes) {
     if (Object.hasOwn(catalog,pkg.component) || !endpoints.has(pkg.name)) continue;
+    if (pkg.directGit || (pkg.source && !pkg.url)) continue;
     if (ecosystem === 'npm' && (typeof pkg.url !== 'string' ||
         !pkg.url.startsWith('https://registry.npmjs.org/' + pkg.name + '/-/'))) continue;
     if (!groups.has(pkg.name)) {

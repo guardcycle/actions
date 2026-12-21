@@ -10,10 +10,14 @@ function read(path) {
 const args = process.argv.slice(2);
 let result;
 try {
-  const lookup = args.length === 5 && args[3] === '--public-policy';
-  if (args.length !== 3 && !lookup) throw new Error('Expected base, candidate, catalog');
+  const options = new Map();
+  for (let i=3;i<args.length;i+=2) {
+    const key = args[i];
+    if (!['--public-policy','--private-policy'].includes(key) || options.has(key)) throw Error();
+    options.set(key,read(args[i+1]));
+  }
   result = await reviewWithRegistries({before: read(args[0]), after: read(args[1]), catalog: read(args[2]),
-    publicPackages: lookup ? read(args[4]) : undefined});
+    publicPackages: options.get('--public-policy'), privatePackages: options.get('--private-policy')});
 } catch {
   result = incomplete('unreadable-input');
 }

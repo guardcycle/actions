@@ -52,8 +52,13 @@ function npm(lock) {
     const name = match[1];
     requireField(pkg.name === undefined || name === pkg.name);
     requireField(pkg.hasInstallScript === undefined || typeof pkg.hasInstallScript === 'boolean');
-    entries.push({name, version: pkg.version, location: path, url: pkg.resolved,
-      integrity: pkg.integrity, sensitive: pkg.hasInstallScript === true});
+    const url = pkg.resolved;
+    const directGit = typeof url === 'string' && /^(?:git[+:@]|ssh:|https:\/\/[^#]+\.git#)/i.test(url);
+    const cut = directGit ? url.indexOf('#') : -1;
+    const gitRef = cut < 0 ? '' : url.slice(cut+1);
+    const version = directGit && pkg.version === undefined ? 'git' : pkg.version;
+    entries.push({name, version, location:path, url, directGit, gitRef,
+      gitUrl:cut < 0 ? url : url.slice(0,cut), integrity:pkg.integrity, sensitive:pkg.hasInstallScript === true});
   }
   const chains = npmChains(packages);
   for (const pkg of entries) {
@@ -78,7 +83,7 @@ function composer(lock) {
       }
       entries.push({name: pkg.name, version: pkg.version, location: pkg.name,
         scope: field === 'packages' ? 'runtime' : 'dev',
-        url: pkg.dist?.url, integrity: pkg.dist?.reference,
+        hasDist: pkg.dist != null, url: pkg.dist?.url, integrity: pkg.dist?.reference,
         source: pkg.source, distType: pkg.dist?.type ?? 'zip', shasum: pkg.dist?.shasum ?? '',
         sensitive: ['composer-plugin', 'composer-installer'].includes(pkg.type)});
     }
