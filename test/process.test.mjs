@@ -1,0 +1,96 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync, writeFileSync, readFileSync, rmSync, symlinkSync, unlinkSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawnSync, execFileSync} from 'node:child_process';
+
+const entry = fileURLToPath(new URL('../src/entry.mjs', import.meta.url));
+const standalone = fileURLToPath(new URL('../dependency-cooldown/index.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
+const url = 'https://registry.example.invalid/demo';
+const integrity = 'sha512-' + Buffer.alloc(64, 4).toString('base64');
+const before = {lockfileVersion:3,packages:{'':{}}};
+const after = {lockfileVersion:3,packages:{'':{},'node_modules/demo':{version:'1.0.0',resolved:url,integrity}}};
+const evidence = publishedAt => ({'npm:demo@1.0.0':{url,integrity,publishedAt}});
+function temp(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'guardcycle-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  return dir;
+}
+
+function invoke(cwd, script, args = [], env = {}) {
+  const run = spawnSync(process.execPath,[script,...args],{cwd,encoding:'utf8',env:{PATH:process.env.PATH,...env}});
+  assert.equal(run.stderr,'');
+  return run;
+}
+
+test('offline CLI returns JSON and distinct exit codes without leaking an unreadable path', t => {
+  const cwd = temp(t);
+  const files = ['old','new','evidence'];
+  for (const [status, cat] of [[0,evidence('2020-01-01T00:00:00Z')],[1,evidence(new Date().toISOString())],[2,{}]]) {
+    [before,after,cat].forEach((value,i) => writeFileSync(join(cwd,files[i]),JSON.stringify(value)));
+    const run = invoke(cwd,cli,files);
+    assert.equal(run.status,status);
+    assert.equal(JSON.parse(run.stdout).decision,['pass','block','incomplete'][status]);
+  }
+  const bad = invoke(cwd,cli,['secret-path','new','evidence']);
+  assert.equal(bad.status,2);
+  assert.doesNotMatch(bad.stdout,/secret-path/);
+});
+
+test('GitHub action reads the catalog from the event base and lock from event head, ignoring checkout files', t => {
+  const cwd = temp(t);
+  const git = (...args) => execFileSync('git',args,{cwd,encoding:'utf8'}).trim();
+  const write = (p,value) => writeFileSync(join(cwd,p),JSON.stringify(value));
+  git('init','--quiet');
+  const commit = () => {
+    git('add','--all');
+    git('-c','user.name=Tests','-c','user.email=test@example.invalid','commit','-qm','fixture');
+    return git('rev-parse','HEAD');
+  };
+  write('package-lock.json',before);
+  write('trusted.json',evidence(new Date().toISOString()));
+  const base = commit();
+  write('package-lock.json',after);
+  write('trusted.json',evidence('2020-01-01T00:00:00Z'));
+  const head = commit();
+  write('package-lock.json',before);
+  const env = {
+    GITHUB_EVENT_NAME:'pull_request', GITHUB_EVENT_PATH:join(cwd,'event'),
+    GITHUB_OUTPUT:join(cwd,'output'), GITHUB_STEP_SUMMARY:join(cwd,'summary'),
+    INPUT_CATALOG:'trusted.json', INPUT_LOCKFILE:'package-lock.json',
+  };
+  const event = (sha, user = 'dependabot[bot]') => write('event',{
+    pull_request:{base:{sha:base},head:{sha},user:{login:user}}});
+  event(head);
+  const first = invoke(cwd, entry, [], env);
+  assert.equal(first.status,1);
+  assert.match(readFileSync(env.GITHUB_OUTPUT,'utf8'),/^decision=block$/m);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY,'utf8'),/npm:demo@1.0.0/);
+  event(head, 'contributor');
+  assert.equal(invoke(cwd,entry,[],env).status,1);
+  for (const change of [{GITHUB_EVENT_NAME:'pull_request_target'},{INPUT_CATALOG:'../trusted.json'},
+    {INPUT_LOCKFILE:'missing.json'},{'INPUT_MINIMUM-HOURS':'0'}]) {
+    assert.equal(invoke(cwd,entry,[],{...env,...change}).status,2);
+  }
+  event('HEAD');
+  assert.equal(invoke(cwd,entry,[],env).status,2);
+  unlinkSync(join(cwd,'package-lock.json'));
+  symlinkSync('trusted.json',join(cwd,'package-lock.json'));
+  event(commit());
+  assert.equal(invoke(cwd,entry,[],env).status,2);
+});
+
+test('standalone action uses caller evidence and writes only controlled outputs', t => {
+  const cwd = temp(t);
+  const out = join(cwd,'outputs');
+  const run = value => invoke(cwd,standalone,[],{GITHUB_OUTPUT:out,'INPUT_PUBLISHED-AT':value});
+  assert.equal(run('2020-01-01T00:00:00Z').status,0);
+  assert.equal(run(new Date().toISOString()).status,1);
+  assert.equal(run('bad\nother=secret').status,2);
+  const outputs = readFileSync(out,'utf8');
+  assert.match(outputs,/eligible-at=2020-01-04T00:00:00.000Z/);
+  assert.doesNotMatch(outputs,/other=secret/);
+});

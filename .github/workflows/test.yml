@@ -1,0 +1,28 @@
+name: Test actions
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - run: node --test
+      - name: Smoke test local action metadata and entry point
+        id: smoke
+        uses: ./dependency-cooldown
+        with:
+          published-at: '2020-01-01T00:00:00Z'
+      - run: test "$DECISION" = pass
+        env:
+          DECISION: ${{ steps.smoke.outputs.decision }}

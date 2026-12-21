@@ -1,0 +1,4 @@
+interface:
+  display_name: "Guardcycle rule review"
+  short_description: "Test lockfile rules and GitHub action outputs"
+  default_prompt: "Use $guardcycle-rule to verify the changed lockfile rule and its boundary cases."

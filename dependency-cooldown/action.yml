@@ -1,0 +1,17 @@
+name: Guardcycle dependency cooldown
+description: Evaluate the age of one trusted UTC publication timestamp.
+inputs:
+  published-at:
+    description: Registry publication time in UTC with seconds and optional three millisecond digits
+    required: true
+  minimum-hours:
+    description: Minimum age in whole hours from 1 to 8760
+    default: '72'
+outputs:
+  decision:
+    description: pass, block or incomplete
+  eligible-at:
+    description: First acceptable UTC instant when the timestamp is valid
+runs:
+  using: node24
+  main: index.mjs
