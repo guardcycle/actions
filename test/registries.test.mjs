@@ -112,6 +112,18 @@ test('Packagist P2 expands deltas and uses publication, never source time or unl
   assert.equal(report.coverage,'incomplete');
 });
 
+test('a null P2 source permits only an exact distribution without a source fallback', async () => {
+  const {source,...archive} = tool;
+  const run = entry => review({...composer,after:composerLock(entry),fetchImpl:transport(p2({source:null}))});
+  const result = await run(archive);
+  assert.equal(result.coverage,'complete');
+  assert.equal(result.findings[0].rule,'minimum-release-age');
+  assert.equal(result.findings[0].remaining_seconds,252000);
+  assert.equal((await run(tool)).decision,'incomplete');
+  const changed = {...archive,dist:{...archive.dist,reference:'b'.repeat(40)}};
+  assert.equal((await run(changed)).findings[0].rule,'artifact-mismatch');
+});
+
 test('P2 respects removed fields, exact tag, source, dist and missing publication', async () => {
   for (const [doc,decision] of [
     [p2({'published-time':'__unset'}),'incomplete'],[p2({version:'2.0.0'}),'incomplete'],

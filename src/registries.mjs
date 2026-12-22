@@ -76,7 +76,8 @@ export function packagistRelease(doc, name, wanted) {
         else current[field] = row[field];
       }
     }
-    const {version,dist,source} = current;
+    const {version,dist} = current;
+    const source = current.source ?? undefined; // P2 can explicitly clear the source for a dist-only release.
     if (!wanted.has(version)) continue;
     if (current.name !== name || !record(dist) || typeof dist.type !== 'string' ||
         (source !== undefined && !record(source)) || releases.has(version)) {
