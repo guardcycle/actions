@@ -39,3 +39,8 @@ jobs:
           package-manager-cache: false
       - name: Check the fixed public npm and Packagist examples
         run: node scripts/check-public.mjs
+  reusable-cooldown:
+    permissions: {}
+    uses: ./.github/workflows/cooldown.yml
+    with:
+      published-at: '2020-01-01T00:00:00Z'

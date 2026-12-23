@@ -1,0 +1,34 @@
+name: Guardcycle release age
+on:
+  workflow_call:
+    inputs:
+      published-at:
+        description: Trusted UTC publication timestamp for one release
+        type: string
+        required: true
+      minimum-hours:
+        description: Minimum age in whole hours from 1 to 8760
+        type: string
+        default: '72'
+    outputs:
+      decision:
+        description: Age decision for the supplied timestamp
+        value: ${{ jobs.age.outputs.decision }}
+      eligible-at:
+        description: First acceptable UTC instant when available
+        value: ${{ jobs.age.outputs.eligible-at }}
+
+permissions: {}
+jobs:
+  age:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      decision: ${{ steps.age.outputs.decision }}
+      eligible-at: ${{ steps.age.outputs.eligible-at }}
+    steps:
+      - id: age
+        uses: guardcycle/actions/dependency-cooldown@a74c80df6cb83fb9edf6f4f75b641dbd32266cad7d3e0fc34799bdcacb0f79cc
+        with:
+          published-at: ${{ inputs.published-at }}
+          minimum-hours: ${{ inputs.minimum-hours }}

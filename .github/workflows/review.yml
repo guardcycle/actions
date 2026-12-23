@@ -1,0 +1,63 @@
+name: Guardcycle pull request review
+on:
+  workflow_call:
+    inputs:
+      lockfile:
+        description: Relative path to package-lock.json or composer.lock in both commits
+        type: string
+        required: true
+      minimum-hours:
+        description: Minimum age in whole hours for both checks
+        type: string
+        default: '72'
+      published-at:
+        description: Trusted UTC publication timestamp for an additional release. Omit to skip.
+        type: string
+        default: ''
+    outputs:
+      decision:
+        description: Lock review decision only
+        value: ${{ jobs.review.outputs.decision }}
+      coverage:
+        description: Coverage of the supported lock changes
+        value: ${{ jobs.review.outputs.coverage }}
+      checked:
+        description: Number of changed lock entries evaluated
+        value: ${{ jobs.review.outputs.checked }}
+      cooldown-decision:
+        description: Independent age decision when enabled
+        value: ${{ jobs.cooldown.outputs.decision }}
+      eligible-at:
+        description: First acceptable UTC instant for the additional release when available
+        value: ${{ jobs.cooldown.outputs.eligible-at }}
+
+permissions: {}
+jobs:
+  review:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      decision: ${{ steps.lock.outputs.decision }}
+      coverage: ${{ steps.lock.outputs.coverage }}
+      checked: ${{ steps.lock.outputs.checked }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: lock
+        uses: guardcycle/actions@a74c80df6cb83fb9edf6f4f75b641dbd32266cad7d3e0fc34799bdcacb0f79cc
+        with:
+          lockfile: ${{ inputs.lockfile }}
+          minimum-hours: ${{ inputs.minimum-hours }}
+          public-lookup: 'false'
+
+  cooldown:
+    if: inputs.published-at != ''
+    permissions: {}
+    uses: ./.github/workflows/cooldown.yml
+    with:
+      published-at: ${{ inputs.published-at }}
+      minimum-hours: ${{ inputs.minimum-hours }}
