@@ -28,7 +28,9 @@ export function sourcesValid(routes) {
       if (!record(route) || !Object.hasOwn(names,manager) || extra.length || !name ||
           name.length > 214 || !names[manager].test(name)) return false;
       const {kind,registry,repo,commits,token,username,snapshot} = route;
-      const fields = ['kind','snapshot'];
+      const fields = ['kind','snapshot','maxAgeHours'];
+      if (route.maxAgeHours !== undefined && (!Number.isInteger(route.maxAgeHours) ||
+          route.maxAgeHours < 1 || route.maxAgeHours > 8760)) return false;
       if (snapshot !== undefined && (!record(snapshot) || !record(snapshot.entries))) return false;
       if (kind !== 'git') {
         if (typeof token !== 'string' || !tokenId.test(token)) return false;
@@ -91,8 +93,15 @@ function gitRecord(pkg, route, entries) {
   return {observed:true, timestamp:entries[ref]};
 }
 
-export function privateRecord(pkg, ecosystem, route) {
+export function privateRecord(pkg, ecosystem, route, now) {
   const {snapshot} = route;
+  if (route.maxAgeHours !== undefined) {
+    const captured = Date.parse(snapshot?.capturedAt);
+    if (!Number.isFinite(captured) || new Date(captured).toISOString() !== snapshot.capturedAt ||
+        captured > now || now - captured >= route.maxAgeHours * 3600000) {
+      return {rule:'stale-private-snapshot'};
+    }
+  }
   const entries = snapshot?.binding === binding(ecosystem+':'+pkg.name,route) ? snapshot.entries : {};
   if (gitRoute(route)) return gitRecord(pkg,route,entries);
   if (pkg.directGit || (pkg.source && !pkg.hasDist)) return {decision:'block',rule:'artifact-mismatch'};

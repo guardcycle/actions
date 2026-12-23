@@ -12,6 +12,38 @@ const lock = (packages = {}) => ({ lockfileVersion: 3, packages: { '': {}, ...pa
 const catalog = { 'npm:lib@2.0.0': { url, integrity, publishedAt: fresh } };
 const input = { before: lock(), after: lock({ 'node_modules/lib': pkg }), catalog, now };
 
+test('dependency review binds the result to the revision, effective policy and evidence', () => {
+  const subject = {kind:'pull_request', repository:'demo/service', base:'1'.repeat(40),
+    head:'2'.repeat(40), path:'app/package-lock.json'};
+  const report = review({...input,subject});
+  assert.deepEqual(report.subject,subject);
+  assert.equal(report.evaluated_at,'2026-03-10T12:00:00.000Z');
+  assert.match(report.producer.revision,/^sha256:[a-f0-9]{64}$/);
+  assert.equal(report.policy.minimum_age_hours,72);
+  assert.notEqual(report.policy.digest,review({...input,hours:2}).policy.digest);
+  assert.deepEqual(report.evidence.sources,['lock','catalog']);
+  assert.equal(report.decision,'block');
+  assert.match(report.next_action,/2026-03-13T10:00:00.000Z/);
+  assert.deepEqual(report.exclusions,[]);
+  assert.match(report.summary,/npm:lib@2.0.0/);
+  assert.equal(review({...input,subject:{...subject,head:'HEAD'}}).decision,'incomplete');
+});
+
+test('offline results identify snapshots without including their contents or filesystem paths', () => {
+  const report = review(input);
+  assert.equal(report.subject?.kind,'lock');
+  assert.match(report.subject.digest,/^sha256:[a-f0-9]{64}$/);
+  assert.notEqual(report.subject.digest,review({...input,after:lock()}).subject.digest);
+  const mixed = review({...input,after:lock({'node_modules/lib':pkg,'node_modules/unknown':pkg})});
+  assert.equal(mixed.decision,'block');
+  assert.equal(mixed.coverage,'incomplete');
+  assert.match(mixed.summary,/missing-evidence/);
+  const missing = review({...input,after:null});
+  assert.equal(missing.schema_version,report.schema_version);
+  assert.match(missing.summary,/unsupported-lockfile/);
+  assert.ok(missing.next_action);
+});
+
 test('release age is measured in hours at an inclusive boundary', () => {
   const result = cooldown(fresh, now);
   assert.equal(result.decision, 'block');
@@ -20,6 +52,13 @@ test('release age is measured in hours at an inclusive boundary', () => {
   assert.equal(cooldown(old, now).decision, 'pass');
   assert.equal(cooldown(old, now - 1).decision, 'block');
   assert.equal(cooldown(fresh, now, 2).decision, 'pass');
+});
+
+test('a severity block cannot be resolved by waiting for an already eligible release', () => {
+  const report = review({...input, now:now + 72*3600000, advisories:{'npm:lib@2.0.0':'critical'}});
+  assert.equal(report.findings[0].rule,'severity-threshold');
+  assert.equal(report.decision,'block');
+  assert.match(report.next_action,/Resolve/);
 });
 
 test('missing, future and normalized invalid calendar times never pass', () => {
@@ -70,6 +109,46 @@ test('missing evidence stays visible when another rule blocks', () => {
   assert.equal(result.decision, 'block');
   assert.equal(result.coverage, 'incomplete');
   assert.equal(result.findings.length, 2);
+});
+
+test('a protected age exception applies only to its exact release and cannot waive integrity or severity', () => {
+  const subject = {kind:'pull_request',repository:'demo/app',base:'1'.repeat(40),head:'2'.repeat(40),path:'app.lock'};
+  const waiver = {rule:'minimum-release-age',component:'npm:lib@2.0.0',artifact:integrity,sha:subject.head,
+    reason:'Urgent correction',owner:'team',expires_at:'2026-03-10T12:01:00Z'};
+  const check = (exception,extra = {}) => review({...input,subject,exceptions:[exception],...extra});
+  const allowed = check(waiver);
+  assert.equal(allowed.decision,'pass');
+  assert.equal(allowed.exceptions_applied[0].owner,'team');
+  for (const change of [{expires_at:'2026-03-10T12:00:00Z'},{sha:subject.base},
+    {artifact:'other'},{owner:''},{rule:'artifact-mismatch'},{component:'npm:lib@1.0.0'}]) {
+    assert.equal(check({...waiver,...change}).decision,'block');
+  }
+  const moved = check(waiver,{after:lock({'node_modules/lib':{...pkg,resolved:url+'/other'}})});
+  assert.equal(moved.findings[0].rule,'artifact-mismatch');
+  assert.equal(moved.decision,'block');
+  const severe = check(waiver,{advisories:{'npm:lib@2.0.0':'critical'}});
+  assert.equal(severe.findings[0].rule,'severity-threshold');
+  assert.equal(severe.decision,'block');
+  const child = check(waiver,{after:lock({'':{dependencies:{lib:'2'}},
+    'node_modules/lib':{...pkg,dependencies:{leaf:'2'}},'node_modules/leaf':pkg}),
+    catalog:{...catalog,'npm:leaf@2.0.0':catalog['npm:lib@2.0.0']}});
+  assert.equal(child.decision,'block');
+  assert.equal(child.findings[1].scope,'transitive');
+});
+
+test('expiring Git evidence needs renewal without resetting the original observation', async () => {
+  const {collect} = await import('../src/collect.mjs');
+  const sha = 'a'.repeat(40);
+  const route = {'npm:lib':{kind:'git',repo:'git.example.invalid/team/lib',commits:[sha],maxAgeHours:24}};
+  const after = lock({'node_modules/lib':{version:'1',resolved:'git+https://git.example.invalid/team/lib#'+sha}});
+  const original = await collect(route,{now});
+  const later = now + 72*3600000;
+  const check = privatePackages => review({...input,after,now:later,privatePackages});
+  assert.equal(check(original).findings[0].rule,'stale-private-snapshot');
+  assert.equal(check(original).coverage,'incomplete');
+  const renewed = await collect(original,{now:later});
+  assert.equal(check(renewed).decision,'pass');
+  assert.equal(check(renewed).findings[0].first_observed_at,new Date(now).toISOString());
 });
 
 test('npm v2 nested scoped packages and direct metadata', () => {

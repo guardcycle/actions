@@ -38,6 +38,53 @@ test('offline CLI returns JSON and distinct exit codes without leaking an unread
   const bad = invoke(cwd,cli,['secret-path','new','evidence']);
   assert.equal(bad.status,2);
   assert.doesNotMatch(bad.stdout,/secret-path/);
+  assert.match(JSON.parse(bad.stdout).summary,/unreadable-input/);
+});
+
+test('PR outputs match the CLI for pass, block, incomplete and a block with missing evidence', t => {
+  const cwd = temp(t);
+  const git = (...args) => execFileSync('git',args,{cwd,encoding:'utf8'}).trim();
+  const write = (p,value) => writeFileSync(join(cwd,p),JSON.stringify(value));
+  git('init','--quiet');
+  const commit = () => {
+    git('add','--','lock','catalog');
+    git('-c','user.name=Tests','-c','user.email=test@example.invalid','commit','-qm','fixture');
+    return git('rev-parse','HEAD');
+  };
+  write('old',before);
+  for (const [status, cat, mixed] of [[0,evidence('2020-01-01T00:00:00Z')],
+    [1,evidence(new Date().toISOString())],[2,{}],[1,evidence(new Date().toISOString()),true]]) {
+    const candidate = structuredClone(after);
+    if (mixed) candidate.packages['node_modules/unknown'] = candidate.packages['node_modules/demo'];
+    write('lock',before);
+    write('catalog',cat);
+    const base = commit();
+    write('lock',candidate);
+    write('catalog',{});
+    const head = commit();
+    write('trusted',cat);
+    const local = invoke(cwd,cli,['old','lock','trusted']);
+    assert.equal(local.status,status);
+    const report = JSON.parse(local.stdout);
+    assert.equal(report.coverage,status === 2 || mixed ? 'incomplete':'complete');
+    write('lock',before);
+    for (const login of ['contributor','dependabot[bot]']) {
+      write('event',{pull_request:{base:{sha:base},head:{sha:head},user:{login}}});
+      const env = {GITHUB_EVENT_NAME:'pull_request', GITHUB_EVENT_PATH:join(cwd,'event'),
+        GITHUB_REPOSITORY:'demo/service', GITHUB_OUTPUT:join(cwd,'outputs'),
+        GITHUB_STEP_SUMMARY:join(cwd,'summary'), INPUT_LOCKFILE:'lock',INPUT_CATALOG:'catalog'};
+      writeFileSync(env.GITHUB_OUTPUT,'');
+      writeFileSync(env.GITHUB_STEP_SUMMARY,'');
+      assert.equal(invoke(cwd,entry,[],env).status,status);
+      assert.deepEqual(readFileSync(env.GITHUB_OUTPUT,'utf8').trim().split('\n').sort(),
+        ['checked='+report.checked,'coverage='+report.coverage,'decision='+report.decision]);
+      const summary = readFileSync(env.GITHUB_STEP_SUMMARY,'utf8');
+      assert.ok(summary.includes(head));
+      assert.ok(summary.includes(report.next_action));
+      assert.match(summary,/npm:demo@1.0.0/);
+      if (mixed) assert.match(summary,/missing-evidence/);
+    }
+  }
 });
 
 test('GitHub action reads the catalog from the event base and lock from event head, ignoring checkout files', t => {
@@ -86,13 +133,16 @@ test('GitHub action reads the catalog from the event base and lock from event he
 test('standalone action uses caller evidence and writes only controlled outputs', t => {
   const cwd = temp(t);
   const out = join(cwd,'outputs');
-  const run = value => invoke(cwd,standalone,[],{GITHUB_OUTPUT:out,'INPUT_PUBLISHED-AT':value});
+  const summary = join(cwd,'summary');
+  const run = value => invoke(cwd,standalone,[],{GITHUB_OUTPUT:out,GITHUB_STEP_SUMMARY:summary,'INPUT_PUBLISHED-AT':value});
   assert.equal(run('2020-01-01T00:00:00Z').status,0);
   assert.equal(run(new Date().toISOString()).status,1);
   assert.equal(run('bad\nother=secret').status,2);
   const outputs = readFileSync(out,'utf8');
   assert.match(outputs,/eligible-at=2020-01-04T00:00:00.000Z/);
   assert.doesNotMatch(outputs,/other=secret/);
+  assert.match(readFileSync(summary,'utf8'),/Next action/);
+  assert.doesNotMatch(readFileSync(summary,'utf8'),/other=secret/);
 });
 
 test('only a base policy can opt names in, even on a Dependabot PR', t => {

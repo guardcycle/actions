@@ -1,8 +1,9 @@
 import {parseLock, record} from './locks.mjs';
 import {publicEndpoints, resolvePublic} from './registries.mjs';
 import {commitId, gitRoute, privateRecord, sourcesValid} from './sources.mjs';
+import {createReport, digest, policyFor} from './report.mjs';
 
-export const exitCode = { pass: 0, block: 1, incomplete: 2 };
+export {exitCode} from './report.mjs';
 
 function validPolicy(now, hours) {
   return Number.isSafeInteger(hours) && hours >= 1 && hours <= 8760 &&
@@ -23,9 +24,37 @@ export function cooldown(publishedAt, now = Date.now(), hours = 72) {
     remaining_seconds: Math.max(0, Math.ceil((eligible - now) / 1000))};
 }
 
-export function incomplete(rule) {
-  return {schema_version: '1.0', control: 'dependency-review', checked: 0,
-    decision: 'incomplete', coverage: 'incomplete', findings: [{rule, decision: 'incomplete'}]};
+export function cooldownReport(publishedAt, now = Date.now(), hours = 72) {
+  const finding = cooldown(publishedAt,now,hours);
+  return {...createReport({control:'dependency-cooldown',subject:{kind:'release',digest:digest([publishedAt])},
+    policy:policyFor({minimum_age_hours:hours}),evidence:{sources:['caller']},
+    now,findings:[finding]}),eligible_at:finding.eligible_at};
+}
+
+export function validChange(subject) {
+  return record(subject) && ['pull_request','merge_group'].includes(subject.kind) &&
+    [subject.base,subject.head].every(id => typeof id === 'string' && commitId.test(id)) &&
+    typeof subject.repository === 'string' && /^[\w.-]+\/[\w.-]+$/.test(subject.repository) &&
+    typeof subject.path === 'string' && /^[\w./-]+$/.test(subject.path) &&
+    !subject.path.split('/').some(part => ['', '.', '..'].includes(part));
+}
+
+export function reviewPolicy({hours = 72, publicPackages, privatePackages = {},exceptions = [],advisories = {}}) {
+  return policyFor({minimum_age_hours:hours,sources_digest:digest({publicPackages,privatePackages}),
+    exceptions_digest:digest(exceptions),advisories_digest:digest(advisories)});
+}
+
+function reviewReport(input, findings, checked = findings.length, exceptions_applied = []) {
+  const {before,after,subject,now = Date.now(),catalog} = input;
+  const sources = [...new Set(['lock',...findings.map(f => f.evidence_source).filter(Boolean)])];
+  return createReport({control:'dependency-review',policy:reviewPolicy(input),
+    subject:validChange(subject) ? subject : {kind:'lock',base_digest:digest([before]),digest:digest([after])},
+    evidence:{sources,catalog_digest:digest([catalog])},findings,checked,exceptions_applied,
+    now:validPolicy(now,1) ? now : Date.now()});
+}
+
+export function incomplete(rule, input = {}) {
+  return reviewReport(input,[{rule,decision:'incomplete'}],0);
 }
 
 export function sameArtifact(a, b) {
@@ -83,19 +112,26 @@ function evaluate(pkg, prior, row, context) {
     evidence_rule: evidence.rule, evidence_decision: evidence.decision, evidence_source: evidence.evidence_source};
 }
 
-function prepare({before, after, catalog, privatePackages = {}, now = Date.now(), hours = 72}) {
-  if (!validPolicy(now, hours)) return incomplete('invalid-policy');
-  if (!record(catalog)) return incomplete('invalid-catalog');
-  if (!sourcesValid(privatePackages)) return incomplete('invalid-private-policy');
+function prepare(input) {
+  const {before, after, catalog, privatePackages = {}, now = Date.now(), hours = 72} = input;
+  if (input.subject !== undefined && !validChange(input.subject)) return incomplete('invalid-subject',input);
+  if (!validPolicy(now, hours)) return incomplete('invalid-policy',input);
+  if (!record(catalog)) return incomplete('invalid-catalog',input);
+  if ((input.exceptions !== undefined && !Array.isArray(input.exceptions)) ||
+      (input.advisories !== undefined && (!record(input.advisories) ||
+        Object.values(input.advisories).some(s => !['low','moderate','high','critical'].includes(s))))) {
+    return incomplete('invalid-policy',input);
+  }
+  if (!sourcesValid(privatePackages)) return incomplete('invalid-private-policy',input);
   let base, candidate;
   try {
     base = parseLock(before);
     candidate = parseLock(after);
   } catch {
-    return incomplete('unsupported-lockfile');
+    return incomplete('unsupported-lockfile',input);
   }
   const {ecosystem} = candidate;
-  if (ecosystem !== base.ecosystem) return incomplete('lockfile-type-changed');
+  if (ecosystem !== base.ecosystem) return incomplete('lockfile-type-changed',input);
   const routeFor = pkg => privatePackages[ecosystem+':'+pkg.name];
   // Two consecutive Git dependencies can have the same manifest version.
   // A new commit needs its own observation, even if the package version did not change.
@@ -117,24 +153,43 @@ function prepare({before, after, catalog, privatePackages = {}, now = Date.now()
         prev.sensitive === pkg.sensitive && prev.scope === pkg.scope) continue;
     changes.push({pkg, prior:known.get(identity(pkg)),route:routeFor(pkg)});
   }
-  return {ecosystem, changes, catalog, now, hours};
+  return {ecosystem, changes, catalog, now, hours, input};
+}
+
+function ageException(pkg, {now,input}) {
+  if (!input.subject) return;
+  return input.exceptions?.find(e => record(e) && e.rule === 'minimum-release-age' &&
+    e.sha === input.subject.head && e.component === pkg.component && e.artifact === pkg.integrity &&
+    [e.owner,e.reason].every(x => typeof x === 'string' && x.trim()) &&
+    typeof e.expires_at === 'string' && Date.parse(e.expires_at) > now &&
+    new Date(e.expires_at).toISOString() === e.expires_at.replace(/(:\d\d)Z$/, '$1.000Z'));
 }
 
 function decide(context, remote = new Map()) {
   const {ecosystem, changes, catalog, now} = context;
+  const applied = [];
   const findings = changes.map(({pkg, prior, route}) => {
     const {component, location, scope, chain} = pkg;
-    const row = route ? {provider:'private-'+route.kind,...privateRecord(pkg,ecosystem,route)}
+    const row = route ? {provider:'private-'+route.kind,...privateRecord(pkg,ecosystem,route,now)}
       : Object.hasOwn(catalog, component)
       ? {provider:'catalog', evidence:catalog[component]} : remote.get(component);
-    return {component, location, scope, chain, ...evaluate(pkg, prior, row, context)};
+    const finding = {component, location, scope, chain, ...evaluate(pkg, prior, row, context)};
+    const severity = context.input.advisories?.[component];
+    if (severity) finding.severity = severity;
+    if (['high','critical'].includes(severity)) {
+      return {...finding,rule:'severity-threshold',decision:'block',underlying_rule:finding.rule,
+        evidence_decision:finding.evidence_decision ?? finding.decision};
+    }
+    if (finding.rule === 'minimum-release-age' && finding.decision === 'block') {
+      const waiver = ageException(pkg,context);
+      if (waiver) {
+        applied.push(waiver);
+        return {...finding,decision:'pass',rule:'age-exception',underlying_rule:finding.rule};
+      }
+    }
+    return finding;
   });
-  const missing = findings.some(f => f.decision === 'incomplete' || f.evidence_decision === 'incomplete');
-  const blocked = findings.some(f => f.decision === 'block');
-  return {schema_version: '1.0', control: 'dependency-review', ecosystem,
-    evaluated_at: new Date(now).toISOString(), checked: findings.length, findings,
-    coverage: missing ? 'incomplete' : 'complete',
-    decision: blocked ? 'block' : missing ? 'incomplete' : 'pass'};
+  return {...reviewReport({...context.input,now},findings,findings.length,applied),ecosystem};
 }
 
 // Keep the synchronous, offline API available for consumers with their own catalog.
@@ -148,9 +203,9 @@ export async function reviewWithRegistries(input) {
   const context = prepare(input);
   if (!context.changes) return context;
   const endpoints = publicEndpoints(input.publicPackages, context.ecosystem);
-  if (!endpoints) return incomplete('invalid-public-policy');
+  if (!endpoints) return incomplete('invalid-public-policy',input);
   for (const name of endpoints.keys()) {
-    if (Object.hasOwn(input.privatePackages ?? {},context.ecosystem+':'+name)) return incomplete('conflicting-sources');
+    if (Object.hasOwn(input.privatePackages ?? {},context.ecosystem+':'+name)) return incomplete('conflicting-sources',input);
   }
   return decide(context, await resolvePublic(context, endpoints, input.fetchImpl));
 }

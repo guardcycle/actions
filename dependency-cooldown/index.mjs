@@ -1,4 +1,4 @@
-import {cooldown} from '../src/review.mjs';
+import {cooldownReport} from '../src/review.mjs';
 import {finish, hoursInput} from '../src/io.mjs';
 
-finish(cooldown(process.env['INPUT_PUBLISHED-AT'], Date.now(), hoursInput()));
+finish(cooldownReport(process.env['INPUT_PUBLISHED-AT'], Date.now(), hoursInput()));

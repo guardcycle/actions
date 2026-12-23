@@ -91,7 +91,7 @@ export async function collect(routes, {now,env=process.env,fetchImpl=globalThis.
     const scope = binding(key,route);
     const entries = gitRoute(route) ? gitEntries(route,doc,scope,observed)
       : registryEntries(route,key.split(':')[1],doc,observed,scope);
-    output[key] = {...route,snapshot:{binding:scope,entries}};
+    output[key] = {...route,snapshot:{binding:scope,entries,capturedAt:new Date(observed).toISOString()}};
   }
   requireValid(Buffer.byteLength(JSON.stringify(output,null,2)+'\n') <= 8*1024*1024);
   return output;
