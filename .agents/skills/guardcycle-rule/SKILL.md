@@ -1,17 +1,18 @@
 ---
 name: guardcycle-rule
-description: Use when adding or debugging a Guardcycle lockfile adapter, release-age rule or action output in this repository.
+description: Use for a change to lock parsing, release age, origin binding, registry policy or action output. Skip for consumer examples and performance measurements.
 ---
 
-# Review a rule change
+# Reproduce the smallest observable difference
 
-Start with the exact input that distinguishes a pass from an incomplete result. Use synthetic URLs ending in `.invalid`. Reproduce the issue with `node --test test/review.test.mjs` before changing `src/locks.mjs` or `src/review.mjs`.
+Write one failing case with a synthetic lock, trusted base evidence and an explicit expectation. Run the corresponding file from [the test map](../../../AGENTS.md). Keep transports mocked and package hosts under `.invalid` for synthetic artifacts.
 
-| Concern | Check |
+| If changing | Required pair |
 | --- | --- |
-| Time | Assert one millisecond before eligibility and equality. Inject `now` only into the library test. |
-| Evidence | Tie origin and integrity to the exact component. Missing data must stay visible alongside a confirmed block. |
-| Event | Exercise `test/process.test.mjs` against a real Git base and head. Check the summary, outputs and process exit. |
-| Registry privacy | Record every request in `test/registries.test.mjs`. Unapproved, unchanged and locally covered entries must cause zero lookups. Test both a proposed policy change and a registry failure. |
+| Age | At 72 h minus 1 ms expect `block`, at 72 h expect `pass`. Inject time only into the library test. A 2 h release has 252000 seconds left. |
+| Identity | A matching artifact and a changed URL, checksum or source reference. Hold the version fixed. |
+| Coverage | One confirmed infringement alongside missing evidence must produce `block` with `coverage=incomplete`. |
+| Registry | Compare an exact base authorization with one proposed only in the head. Capture all requests. Unlisted, unchanged and locally covered entries cause zero lookups. |
+| Process | Use temporary Git commits. Change the working tree independently. Compare human and bot outcomes, outputs, summary and exit code. |
 
-For a release published at 10:00 UTC and evaluated at noon, a 72-hour minimum leaves 252000 seconds. A passing test that checks only a nonzero exit can hide a parse failure. Assert the rule and component too. Run `node --test` from the repository root before reporting results.
+Keep PR inputs inert. For a CLI or action change, verify `pass/0`, `block/1` and `incomplete/2` against the documented interface. Name the affected component and rule in the assertion. Finish with `node --test` and report the input that used to fail.

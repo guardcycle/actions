@@ -41,7 +41,9 @@ Start with `.guardcycle/private.json` on the default branch. Each key identifies
 
 For a registry without reliable publication dates, explicitly add `"clock": "observed"` to its entry. This measures the age of an observed artifact. The result uses `minimum-observed-age` and `first_observed_at`. A replacement starts a new clock. No path treats an author date, committer date or tag as a publication date.
 
-The default 72-hour minimum applies to both clocks. Changing the source, losing the snapshot or losing and later rediscovering a revision starts a new observation. Keep a single serialized producer. Refresh before accepting newly observed dependencies. A failed refresh leaves the previous approved file in use. Monitor that job independently. This prototype does not expire an old snapshot.
+The default 72-hour minimum applies to both clocks. Changing the source, losing the snapshot or losing and later rediscovering a revision starts a new observation. Keep a single serialized producer. A failed refresh leaves the previous approved file in use. Monitor that job independently.
+
+In this development tree each snapshot has a UTC `capturedAt` with milliseconds. Set `"maxAgeHours": 24` on a route to expire the evidence after 24 hours (allowed range 1–8760 whole hours). At the boundary, or with a future or malformed capture time, the result is `stale-private-snapshot` and coverage is incomplete. Omitting the limit disables expiry. [Renew independently](../docs/incidents.md#expired-or-missing-evidence) and preserve the original observation for an unchanged identity.
 
 ## Run locally
 
@@ -88,7 +90,7 @@ jobs:
         run: install -m 600 "$SNAPSHOT" .guardcycle/private.json
 ```
 
-This example stages the update on the ephemeral runner. Append your private promotion step to persist changes for subsequent runs and PRs. The collector has no write token, creates no PR and publishes no artifact. Do not print the file, cache it publicly or expose it to untrusted jobs. Keep CLI reports private too. Configured private names are masked in the GitHub summary.
+This example stages the update on the ephemeral runner. Append your private promotion step to persist changes for subsequent runs and PRs. The collector has no write token, creates no PR and publishes no artifact. Do not print the file, cache it publicly or expose it to untrusted jobs. Restrict reports and job summaries. Private-source findings mask the dependency label, but other controls can still display names or paths.
 
 ## Boundaries
 

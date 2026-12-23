@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guardcycle · Dependency review</title>
+<style>
+body{margin:auto;padding:3rem 6%;max-width:62rem;background:#f6f7f2;color:#132f32;font:1.1rem/1.6 system-ui,sans-serif}
+header,footer{display:flex;flex-wrap:wrap;gap:1.4rem;align-items:center}
+header{border-bottom:1px solid #aac2b8;padding-bottom:1rem}
+strong{font-size:1.4rem;margin-right:auto}
+a{color:#006559;text-underline-offset:.2em}
+h1{font-size:clamp(2.4rem,6vw,4.4rem);line-height:1.06;letter-spacing:-.04em;max-width:19ch}
+p{max-width:58ch}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:1rem;margin:3rem 0}
+details{background:#e2eee8;padding:1.35rem;border-top:4px solid}
+summary{cursor:pointer;font-weight:bold}
+code{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<header><strong>Guardcycle</strong>Development preview <a href="../README.md#choose-a-check">Compatibility</a></header>
+<main>
+<h1>Review dependencies before installation.</h1>
+<p>Find out which changed npm or Composer release needs more time, which artifact changed and where evidence is missing.</p>
+<p><a href="adoption.md">Read the offline guide</a>, then try these Node.js 24 commands from the project root.</p>
+<section aria-label="Choose a project">
+<details open><summary>Library</summary><p>See one release block at two hours and pass at 72 hours.</p><code>node docs/try.mjs library</code></details>
+<details open><summary>Service</summary><p>Create a <a href="adoption.md#2-bring-an-artifact-from-ci">sample JSON bundle</a> first. Check its digest and component count.</p><code>node docs/try.mjs service bundle.json</code></details>
+<details open><summary>Shared images</summary><p>See why a Supervisor patch affects only workers.</p><code>node docs/try.mjs bases</code></details>
+</section>
+<h2>Bring the check into CI</h2>
+<p>Start with a protected catalog. Keep proposed code inert. The <a href="composition.md">actions and workflow guide</a> explains how to review the two pins.</p>
+<p><a href="reports.md">CLI and JSON</a> · <a href="monitor.md">Monitoring</a> · <a href="incidents.md">Troubleshooting and rollback</a></p>
+</main>
+<footer><a href="composition.md">Reusable workflows</a><a href="../LICENSE">MIT license</a><a href="../CONTRIBUTING.md">Contribute</a><a href="../SECURITY.md">Security</a></footer>
+</body>
+</html>

@@ -1,52 +1,52 @@
 # Guardcycle Actions
 
-Review npm and Composer lock changes, or check the age of one trusted release. Both actions work offline by default. Dependency review can also fetch publication dates for explicitly approved public names. Node.js 24 and Git are enough for the local suite. No package is installed or executed.
+Find the dependency that makes a pull request wait, the artifact that changed under the same version, or the evidence still missing. Guardcycle reads lockfiles as data before installation. It runs offline by default.
+
+**Development preview.** These guides describe this source tree. The [pinned GitHub example](docs/adoption.md#move-the-check-into-a-pull-request) pins the engine separately from the reusable workflows. There is no stable release.
+
+[Try it offline](docs/adoption.md) · [Actions and workflows](docs/composition.md) · [CLI and JSON](docs/reports.md) · [Troubleshooting](docs/incidents.md) · [Private reporting](SECURITY.md)
 
 ## Try it locally
 
+From a reviewed checkout, use Node.js 24 without installing packages. The first example injects a clock and checks the same synthetic release twice.
+
 ```sh
-node --test
-node src/cli.mjs base.json candidate.json releases.json
+node docs/try.mjs library
 ```
 
-The CLI takes two lock snapshots and a trusted release catalog. It prints one JSON report. Use `node --test` for a self-contained demonstration, including a real temporary Git history with an attempted catalog substitution.
+```text
+2h block 2026-01-04T00:00:00.000Z
+72h pass 2026-01-04T00:00:00.000Z
+```
 
-| Exit | Decision | Meaning |
+The first check has 70 hours left. The second passes at the exact boundary. [Create a lock and run the CLI](docs/adoption.md#1-library-without-containers), bring a [service artifact](docs/adoption.md#2-bring-an-artifact-from-ci), or [plan a base image update](docs/adoption.md#3-plan-a-shared-base-update). All three examples work without Docker, registry access or credentials.
+
+## Choose a check
+
+| Input | Supported here | Limit |
 | --- | --- | --- |
-| 0 | `pass` | All supported changes met the policy, or there were no relevant changes |
-| 1 | `block` | At least one release is too recent, its artifact changed or it needs installation code review |
-| 2 | `incomplete` | Evidence is missing, invalid or unsupported. Treat this as a failed required check |
+| JavaScript | npm lock v2/v3 with a `packages` map, [manifest and bundle metadata](docs/manifest.md) | No workspace links or aliases. The first chain stops at 32 hops. Every physical entry is considered, even if unreachable. |
+| PHP | Composer `packages` and `packages-dev`, [manifest and installed metadata](docs/manifest.md) | A lock alone cannot establish the complete dependency graph. Production and development are separate. |
+| Java | [Maven resolved JSON tree and shaded JAR, Gradle runtime lock and verification XML](docs/resolved.md) | Separate offline library calls. A POM alone is insufficient. |
+| Python | [pip exact requirements with hashes and a platform wheel](docs/resolved.md) | One approved index and tag. No dependency resolution. |
+| Mixed project | [Base plan](docs/reports.md#review-a-git-change-offline) for npm and Composer locks, [CI](docs/ci-review.md) and [selected sources](docs/source-checks.md) | Git required. Narrow YAML and text profiles. Other artifact formats need separate checks. |
+| Build and runtime | [Inventory, scan comparison, admission and delivery](docs/reports.md#verify-the-artifact-and-follow-up), [monitoring](docs/monitor.md) | Library functions consume evidence supplied by your trusted systems. You own the build, scanner, registry, scheduler and deployment. |
 
-A confirmed block takes precedence over missing evidence. `coverage` remains `incomplete` if another entry could not be evaluated. The CLI includes per-entry findings, UTC eligibility, remaining seconds and a best-effort npm dependency chain. The action exposes `decision`, `checked` and `coverage` and writes a limited job summary.
+Node.js 24 and Git run the core. The Java and Python checks and the full test suite also need Linux Python 3 at `/usr/bin/python3`. Use regular JSON files up to 8 MiB each for lock review. Keep native audits, lock consistency checks, sandboxing and vulnerability scanning. The lock delta alone omits removals and unchanged history. Install-code checks see only npm `hasInstallScript` and Composer plugin or installer types.
 
-## Pull request action
+## Read the decision
 
-Place a reviewed catalog on the protected base branch **before** enabling the check. Replace `<FULL_COMMIT_SHA>` with a reviewed commit from this repository. This example is for GitHub-hosted Linux runners.
+| CLI exit | Decision | Next step |
+| --- | --- | --- |
+| 0 | `pass` | Check scope, exclusions and expected entry count before continuing. A zero-change review can pass. |
+| 1 | `block` | Resolve each confirmed risk. For age alone, repeat at or after the last eligibility time. |
+| 2 | `incomplete` | Restore evidence or tooling and rerun. Keep the required check closed. |
 
-```yaml
-name: Review dependency changes
-on: pull_request
-permissions:
-  contents: read
-jobs:
-  review:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: guardcycle/actions@<FULL_COMMIT_SHA>
-        with:
-          lockfile: package-lock.json
-          catalog: .guardcycle/releases.json
-          minimum-hours: '72'
-```
+A confirmed block takes precedence over missing evidence. Always read `coverage` separately. The CLI writes one JSON report. The root action writes a bounded summary and three outputs. Neither a passing report nor a successful optional job authorizes promotion.
 
-For PHP, set `lockfile` to `composer.lock`. Run once per lock path. Both revisions must contain a supported file. The action uses the pull request event’s base and head commit IDs and reads regular Git blobs directly. It ignores local file contents and proposed changes to the catalog. Missing history, symlinks, unsupported events and unreadable inputs fail closed.
+## Protect the inputs
 
-Protect workflow changes separately. Someone able to edit the required workflow can otherwise change its inputs, send data independently or skip the check. Do not execute pull request code in a privileged context. No secrets or write permissions are required.
+For Git review, put the catalog and policies on the protected base **before** enabling the check. Protect the caller and any reusable workflows independently. Give PR jobs no secrets or write permissions. Read the actual event commits, including bot submissions, and keep proposed code inert. See [the interface reference](docs/composition.md) for permissions, events and outputs.
 
 ## Automatic dates for public packages
 
@@ -63,11 +63,7 @@ Example policy for two public packages
 }
 ```
 
-In the CLI, supply a **trusted** policy and catalog from outside the proposed changes. An untrusted policy could disclose names.
-
-```sh
-node src/cli.mjs base.json candidate.json releases.json --public-policy public-packages.json
-```
+In [file mode](docs/reports.md), supply a **trusted** policy and catalog from outside the proposed changes. An untrusted policy could disclose names.
 
 | Source | Request and evidence |
 | --- | --- |
@@ -80,12 +76,12 @@ node src/cli.mjs base.json candidate.json releases.json --public-policy public-p
 - Approval is per name, across versions. A new name needs a separate reviewed base change. Only lowercase exact names are supported. Wildcards and unknown policy keys invalidate the whole policy before any request. Use the local catalog for mirrored or ambiguous names, including a private fork sharing a public name.
 - The action requests only the approved name from its fixed registry. It never follows redirects or URLs in lockfiles and ignores registry configuration files. Requests contain no version, lock, credentials or project identifier. The registry still sees the approved name, request time and runner IP. The CLI report and job summary contain component names and should stay in a trusted environment.
 - An enabled action requires a regular policy file in the PR base. Neither proposed edits nor checkout files can authorize new names. Protect the workflow, catalog and policy with review rules. Treat a registry as a source of metadata, with its own compromise risk.
-- Up to 32 distinct lookups per invocation, four at once, 10 seconds and 8 MiB per response. Multiple versions of the same name share a request. No persistent cache or retry against another host. Failures produce incomplete coverage (`registry-limit`, `registry-unavailable`, `registry-release-unavailable` or missing evidence). A missing or invalid date cannot pass. An artifact mismatch blocks.
+- Up to 32 distinct lookups per lock review, four at once, 10 seconds and 8 MiB per response. Multiple versions of the same name in one lock share a request. Each path in a plan has a separate budget. No persistent cache or retry against another host. Failures produce incomplete coverage (`registry-limit`, `registry-unavailable`, `registry-release-unavailable` or missing evidence). A missing or invalid date cannot pass. An artifact mismatch blocks.
 - `node --test` uses simulated transport. The separate public CI probe `node scripts/check-public.mjs` contacts only npm for `is-number` and Packagist for `psr/log`. It checks known dates and artifact identity without reading any consumer lock.
 
 ## Private registries and Git
 
-Use the [private evidence collector](collect-evidence/README.md) in a protected private workflow. The PR action reads `.guardcycle/private.json` from its base automatically when present. No registry secrets belong in PR jobs. Explicit private sources take priority over catalog entries. Overlap with a public authorization fails closed.
+Keep the private evidence collector (`collect-evidence/README.md` in the full source checkout) disabled during adoption. The PR action reads an approved `.guardcycle/private.json` snapshot from its base when present. No registry secrets belong in PR jobs. Explicit private sources take priority over catalog entries. Overlap with a public authorization fails closed for that ecosystem.
 
 The collector supports private npm and Composer P2 metadata, GitHub commit observations and reviewed Git inventories. Git requires an exact repository and full commit. Its waiting period starts at first trusted observation. Reports distinguish observation from publication. The CLI accepts `--private-policy` alongside `--public-policy`.
 
@@ -110,21 +106,4 @@ Use the registry’s verified publication instant in UTC. The catalog accepts IS
 
 For npm, match `resolved` and SHA-512 SRI `integrity`. For Composer ZIP archives, match `dist.url` and `dist.reference`, a 40- or 64-digit lowercase hex revision. Include `shasum` if the distribution declares one. For a package with a source fallback, also provide a reviewed `source` object containing the Git `type`, HTTPS `url` and exact `reference`. A Git revision identifies source code. The action compares metadata only and never downloads or verifies package bytes. Use synthetic values only for tests.
 
-## Standalone cooldown
-
-```yaml
-- uses: guardcycle/actions/dependency-cooldown@<FULL_COMMIT_SHA>
-  with:
-    published-at: '2026-03-10T10:00:00Z'
-    minimum-hours: '72'
-```
-
-Supply a timestamp from a trusted producer. The action returns `decision` and, for a valid timestamp, `eligible-at`. Both actions default to 72 hours and allow 1–8760 whole hours. At the exact boundary the release passes. A future date is incomplete. Only the test API accepts an injected clock.
-
-## Scope of this prototype
-
-- npm lockfile versions 2 and 3 with a `packages` map. Workspace links and aliases are unsupported. The first dependency chain is explanatory, with a 32-hop traversal limit. Unreachable entries are still checked.
-- Composer locks with `packages` and `packages-dev` lists. Runtime and dev are separate scopes. A lock alone cannot establish the complete direct/transitive graph.
-- This is a delta check. Removals, unrelated manifest changes, registry configuration and unchanged historical dependencies are outside its scope. It does not replace native audit, lock consistency checks, sandboxing or vulnerability scanning.
-- Installation review covers the npm `hasInstallScript` flag and Composer plugin types visible in the lock. Other install hooks may exist.
-- Use ordinary JSON files up to 8 MiB each. Treat reports as potentially sensitive. There is no stable release yet.
+[Contribute](CONTRIBUTING.md) · [MIT license](LICENSE) · [Report a vulnerability or revoke a compromised pin](SECURITY.md)
